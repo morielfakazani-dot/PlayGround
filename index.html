@@ -34,7 +34,7 @@ for(let i=0;i<35;i++){let horiz=i%2===0;cars.push({x:horiz?100+Math.random()*180
 for(let i=0;i<28;i++)pedestrians.push({x:100+Math.random()*1800,y:100+Math.random()*1800,a:Math.random()*6.28,speed:.25+Math.random*.25,color:['#dc9b68','#79b7a3','#d7b4a0','#6f91bd'][i%4]});
 addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key===' ' )keys.space=true});addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false;if(e.key===' ')keys.space=false});
 document.getElementById('play').onclick=()=>{started=true;document.getElementById('start').style.display='none';document.getElementById('mission').style.display='block'};
-function bindTouch(id,fn){let el=document.getElementById(id);el.addEventListener('touchstart',e=>{e.prevent(e);fn(true)});el.addEventListener('touchend',e=>{e.prevent(e);fn(false)});el.addEventListener('mousedown',()=>fn(true));el.addEventListener('mouseup',()=>fn(false))}
+function bindTouch(id,fn){let el=document.getElementById(id);el.addEventListener('touchstart',e=>{e.preventDefault();fn(true)},{passive:false});el.addEventListener('touchend',e=>{e.preventDefault();fn(false)},{passive:false});el.addEventListener('mousedown',()=>fn(true));el.addEventListener('mouseup',()=>fn(false))}
 bindTouch('left',v=>keys.a=v);bindTouch('right',v=>keys.d=v);bindTouch('up',v=>keys.w=v);bindTouch('action',v=>{if(v&&!keys.e)keys.e=true;if(!v)keys.e=false});
 function clamp(v,a,b){return Math.max(a,Math.min(b,v))}function dist(a,b,c,d){return Math.hypot(a-c,b-d)}
 const WORLD=2000;
@@ -46,10 +46,11 @@ function update(){if(!started)return;frame++;let turn=keys.a?-1:keys.d?1:0,forwa
  for(let c of cars){if(c.ai&&c!==p){if(c.horiz)c.x+=c.speed;if(!c.horiz)c.y+=c.speed;if(c.x>WORLD)c.x=-20;if(c.y>WORLD)c.y=-20}}
  for(let ped of pedestrians){ped.x+=Math.cos(ped.a)*ped.speed;ped.y+=Math.sin(ped.a)*ped.speed;if(ped.x<20||ped.x>1980||ped.y<20||ped.y>1980)ped.a+=Math.PI}
  camera.x+=(p.x-camera.x)*.09;camera.y+=(p.y-camera.y)*.09;
- let harbor={x:1550,y:1550};if(mission===0&&dist(p.x,p.y,harbor.x,harbor.y)<70){mission=1;missionTimer=300;document.queryMessage='';document.getElementById('missionText').textContent='GET TO THE RACE — Enter a vehicle';toast('MISSION PASSED');p.money+=2500;updateMoney()}
- if(mission===1&&missionTimer>0)missionTimer--;if(mission===1&&missionTimer===0&&p.inCar){mission=2;document.getElementById('missionText').textContent='Deliver the package to Club Mirage';toast('PACKAGE ACQUIRED');}
- if(mission===2&&dist(p.x,p.y,300,300)<80){mission=3;document.getElementById('missionText').textContent='Rooftop escape — leave the district';toast('MISSION COMPLETE');p.money+=5000;updateMoney()}
- if(p.wanted>0&&frame%600===0)p.wanted=Math.max(0,p.wanted-1);updateWanted();rain.for(){}}
+ let harbor={x:1550,y:1550};if(mission===0&&dist(p.x,p.y,harbor.x,harbor.y)<70){mission=1;missionTimer=300;document.getElementById('missionText').textContent='Steal a car and get to the race';document.querySelector('.missionName').textContent='MISSION 02';toast('RICO: “The keys are in the ignition.”');p.money+=2500;updateMoney()}
+ if(mission===1&&missionTimer>0)missionTimer--;if(mission===1&&p.inCar&&missionTimer===0){mission=2;document.querySelector('.missionName').textContent='MISSION 03';document.getElementById('missionText').textContent='Deliver the package to Club Mirage';toast('PACKAGE ACQUIRED');p.wanted=2}
+ if(mission===2&&dist(p.x,p.y,300,300)<80){mission=3;document.querySelector('.missionName').textContent='MISSION PASSED';document.getElementById('missionText').textContent='Escape the district and enjoy the neon coast';toast('VICE HEAT — COMPLETE');p.money+=5000;updateMoney();p.wanted=0}
+ if(p.inCar){for(let c of cars){if(c!==p&&dist(p.x,p.y,c.x,c.y)<24){p.speed*=-.35;if(p.wanted<3)p.wanted++;p.health=Math.max(0,p.health-1)}}}
+ if(p.wanted>0&&frame%600===0)p.wanted=Math.max(0,p.wanted-1);updateWanted();}
 function updateMoney(){document.getElementById('money').textContent='$'+String(p.money).padStart(7,'0').replace(/^0/, '0')}
 function updateWanted(){let stars=document.querySelectorAll('.star');stars.forEach((s,i)=>s.classList.toggle('off',i>=p.wanted))}
 function toast(t){let el=document.getElementById('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1800)}
