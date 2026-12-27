@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>JUMP! — Neon Rooftop Runner</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: #080a18;
+      touch-action: none;
+      user-select: none;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="Jumping rooftop game"></canvas>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    let W = 0, H = 0, dpr = 1;
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth; H = window.innerHeight;
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    addEventListener('resize', resize); resize();
+
+    const clamp = (v,a,b) => Math.max(a, Math.min(b,v));
+    const rand = (a,b) => a + Math.random() * (b-a);
+
+    let state = 'ready', score = 0, best = +(localStorage.getItem('jumpBest') || 0), speed = 330;
+    let ground = 0, shake = 0, flash = 0, particles = [], stars = [], clouds = [], buildings = [];
+    let platforms = [], orbs = [];
+
+    const player = { x: 0, y: 0, w: 44, h: 58, vy: 0, grounded: false, coyote: 0, squash: 0, angle: 0 };
+
+    function initWorld() {
+      ground = H * 0.78;
+      player.x = clamp(W * 0.22, 90, 260);
+      player.y = ground - player.h;
+      player.vy = 0; player.grounded = true; player.coyote = 0;
+      platforms = [];
+      orbs = [];
+      stars = Array.from({length: 90}, () => ({x: Math.random()*W, y: rand(20,H*.48), r: rand(.4,1.8), a: rand(.15,.75)}));
+      clouds = Array.from({length: 7}, (_,i) => ({x:i*W/6+rand(-30,60), y:rand(H*.12,H*.38), s:rand(.65,1.4)}));
+      buildings = [];
+      let x = -100;
+      while (x < W + 300) { let bw=rand(85,180); buildings.push({x,bw,h:rand(H*.18,H*.38),seed:Math.random()*100}); x += bw + rand(8,24); }
+      for (let i=0;i<5;i++) addPlatform(W + i*320);
+    }
+
+    function addPlatform(x) {
+      const w = rand(150, 260);
+      const y = rand(ground-180, ground-85);
+      platforms.push({x,y,w,h:18,passed:false});
+      if (Math.random() > .45) orbs.push({x:x+w*.5,y:y-48,r:11,collected:false,pulse:rand(0,6)});
+    }
+
+    function reset() {
+      score = 0; speed = 330; state = 'play'; particles=[]; platforms=[]; orbs=[];
+      initWorld();
+    }
+
+    function jump() {
+      if (state === 'ready' || state === 'over') { reset(); jump(); return; }
+      if (player.grounded || player.coyote > 0) {
+        player.vy = -680; player.grounded=false; player.coyote=0; player.squash=.18;
+        burst(player.x+player.w*.5, player.y+player.h, '#ffcf66', 8);
+      }
+    }
+
+    function burst(x,y,color,n) {
+      for(let i=0;i<n;i++) particles.push({x,y,vx:rand(-170,170),vy:rand(-240,-40),life:rand(.35,.7),max:0,color,r:rand(2,5)});
+    }
+
+    function endGame() {
+      if (state !== 'play') return;
+      state='over'; shake=18; flash=.5;
+      burst(player.x+22,player.y+30,'#ff5874',24);
+      best=Math.max(best,Math.floor(score)); localStorage.setItem('jumpBest',best);
+    }
+
+    addEventListener('keydown', e => { if(['Space','ArrowUp','KeyW'].includes(e.code)) { e.preventRepeat?.; e.preventDefault(); jump(); }});
+    canvas.addEventListener('pointerdown', e => { e.preventDefault(); jump(); });
+
+    let last = performance.now();
+    function update(now) {
+      const dt = Math.min((now-last)/1000,.033); last=now;
+      if (state === 'play') {
+        speed = Math.min(620, speed + dt*5);
+        score += dt * speed * .018;
+        player.vy += 1650*dt; player.y += player.vy*dt;
+        player.squash = Math.max(0,player.squash-dt);
+        player.coyote = player.grounded ? .1 : Math.max(0,player.coyote-dt);
+
+        player.grounded=false;
+        const oldBottom = player.y + player.h - player.vy*dt;
+        const newBottom = player.y + player.h;
+        for (const p of platforms) {
+          p.x -= speed*dt;
+          if (player.x+player.w>p.x && player.x<p.x+p.w && oldBottom<=p.y+5 && newBottom>=p.y && player.vy>=0) {
+            player.y=p.y-player.h; player.vy=0; player.grounded=true; player.coyote=.1; player.squash=.08;
+          }
+        }
+        // Main roof/ground remains a recovery surface
+        if (player.y+player.h>=ground) {
+          player.y=ground-player.h; player.vy=0; player.grounded=true; player.coyote=.1;
+        }
+
+        while(platforms.length && platforms[0].x+platforms[0].w < -40) platforms.shift();
+        const lastP = platforms[platforms.length-1];
+        if (!lastP || lastP.x < W-180) addPlatform((lastP ? lastP.x : W)+rand(260,360));
+        for(const o of orbs){ o.x-=speed*dt; o.pulse+=dt*4; if(!o.collected){ const dx=player.x+22-o.x,dy=player.y+29-o.y; if(dx*dx+dy*dy<38*38){o.collected=true;score+=25; burst(o.x,o.y,'#65f0d1',12);}} }
+        orbs=orbs.filter(o=>o.x>-50&&!o.collected);
+
+        if (player.y > H+100) endGame();
+        if (player.grounded) player.angle *= .82; else player.angle += dt*3;
+      }
+      buildings.forEach(b=>{ if(state==='play') b.x-=speed*dt*.12; if(b.x+b.bw<-80) {b.x=W+rand(20,180);b.bw=rand(85,180);b.h=rand(H*.18,H*.38);} });
+      clouds.forEach(c=>{ if(state==='play') c.x-=speed*dt*.025; if(c.x<-180)c.x=W+rand(20,160); });
+      particles.forEach(p=>{p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=700*dt}); particles=particles.filter(p=>p.life>0);
+      shake*=.86; flash=Math.max(0,flash-dt*2);
+      draw(now/1000);
+      requestAnimationFrame(update);
+    }
+
+    function roundedRect(x,y,w,h,r) { ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill(); }
+
+    function draw(t) {
+      ctx.save();
+      if(shake>.5) ctx.translate(rand(-shake,shake),rand(-shake,shake));
+      const sky=ctx.createLinearGradient(0,0,0,H); sky.addColorStop(0,'#111735');sky.addColorStop(.55,'#28234a');sky.addColorStop(1,'#e87c78'); ctx.fillStyle=sky;ctx.fillRect(-30,-30,W+60,H+60);
+
+      // moon
+      const mx=W*.78,my=H*.17; ctx.fillStyle='#fff5c7';ctx.shadowColor='#ffdca5';ctx.shadowBlur=35;ctx.beginPath();ctx.arc(mx,my,Math.min(W,H)*.055,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+
+      stars.forEach(s=>{ctx.globalAlpha=s.a*(.7+.3*Math.sin(t*2+s.x));ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,7);ctx.fill();});ctx.globalAlpha=1;
+      clouds.forEach(c=>{ctx.globalAlpha=.09;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(c.x,c.y,28*c.s,0,7);ctx.arc(c.x+35*c.s,c.y-10*c.s,38*c.s,0,7);ctx.arc(c.x+78*c.s,c.y,28*c.s,0,7);ctx.fill();ctx.globalAlpha=1;});
+
+      buildings.forEach((b,i)=>{ctx.fillStyle=i%2?'#17172d':'#1d1b36';ctx.fillRect(b.x,ground-b.h,b.bw,b.h); ctx.fillStyle='#e9b37a';ctx.globalAlpha=.25; for(let yy=ground-b.h+18;yy<ground-10;yy+=28){for(let xx=b.x+14;xx<b.x+b.bw-8;xx+=26)if(((xx+b.seed+yy)|0)%3)ctx.fillRect(xx,yy,8,10);}ctx.globalAlpha=1;});
+
+      // distant ground line
+      ctx.fillStyle='#13162a';ctx.fillRect(0,ground,W,H-ground);
+      ctx.fillStyle='#29284a';ctx.fillRect(0,ground,W,8);
+      ctx.fillStyle='#f38b73';ctx.fillRect(0,ground+8,W,3);
+
+      // platforms
+      platforms.forEach(p=>{ctx.fillStyle='#17192e';ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x+p.w,p.y);ctx.lineTo(p.x+p.w,p.y+p.h+28);ctx.lineTo(p.x,p.y+p.h+28);ctx.closePath();ctx.fill();ctx.fillStyle='#4a4b73';ctx.fillRect(p.x,p.y,p.w,5);ctx.fillStyle='#66d3c2';ctx.fillRect(p.x,p.y,p.w,2);});
+
+      // orbs
+      orbs.forEach(o=>{if(o.collected)return;ctx.save();ctx.translate(o.x,o.y);ctx.rotate(t*1.5);ctx.fillStyle='#65f0d1';ctx.shadowColor='#65f0d1';ctx.shadowBlur=18+Math.sin(o.pulse)*5;ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(10,0);ctx.lineTo(0,14);ctx.lineTo(-10,0);ctx.closePath();ctx.fill();ctx.restore();});
+
+      // particles
+      particles.forEach(p=>{ctx.globalAlpha=clamp(p.life/p.max||1,0,1);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,p.r,p.r);});ctx.globalAlpha=1;
+
+      // player
+      ctx.save();ctx.translate(player.x+player.w/2,player.y+player.h/2);ctx.rotate(player.grounded?0:clamp(player.angle,-.18,.18));
+      const sx=player.squash>0?1.12:1, sy=player.squash>0?.86:1;ctx.scale(sx,sy);
+      ctx.shadowColor='rgba(255,93,125,.35)';ctx.shadowBlur=18;
+      ctx.fillStyle='#ff637e';roundedRect(-22,-29,44,58,12);
+      ctx.shadowBlur=0;ctx.fillStyle='#24243e';ctx.beginPath();ctx.arc(-7,-8,4,0,7);ctx.arc(7,-8,4,0,7);ctx.fill();
+      ctx.fillStyle='#ffb49e';ctx.beginPath();ctx.moveTo(-20,-23);ctx.quadraticCurveTo(-35,-38,-42,-24);ctx.quadraticCurveTo(-28,-17,-18,-13);ctx.fill();
+      ctx.fillStyle='#ffd166';ctx.fillRect(-15,27,9,7);ctx.fillRect(6,27,9,7);
+      ctx.restore();
+
+      // HUD
+      ctx.fillStyle='rgba(10,12,30,.72)';roundedRect(24,22,146,58,16);
+      ctx.fillStyle='#9da2c4';ctx.font='700 10px system-ui';ctx.fillText('DISTANCE',43,43);
+      ctx.fillStyle='#fff';ctx.font='800 24px system-ui';ctx.fillText(String(Math.floor(score)).padStart(4,'0')+'m',43,68);
+      ctx.fillStyle='rgba(10,12,30,.72)';roundedRect(W-124,22,100,58,16);
+      ctx.fillStyle='#9da2c4';ctx.font='700 10px system-ui';ctx.fillText('BEST',W-105,43);ctx.fillStyle='#fff';ctx.font='800 24px system-ui';ctx.fillText(String(best).padStart(4,'0'),W-105,68);
+
+      if(state==='ready'){
+        ctx.fillStyle='rgba(8,10,24,.28)';ctx.fillRect(0,0,W,H);
+        ctx.textAlign='center';ctx.fillStyle='#fff';ctx.font='900 '+clamp(W*.09,54,92)+'px system-ui';ctx.fillText('JUMP!',W/2,H*.35);ctx.font='700 16px system-ui';ctx.fillStyle='#e5e7ff';ctx.fillText('Leap between rooftops',W/2,H*.35+38);
+        ctx.fillStyle='#ffcf66';roundedRect(W/2-95,H*.53,190,58,29);ctx.fillStyle='#25243a';ctx.font='900 16px system-ui';ctx.fillText('START RUN',W/2,H*.53+36);
+        ctx.fillStyle='#c8cbdf';ctx.font='700 12px system-ui';ctx.fillText('SPACE / UP / TAP',W/2,H*.53+86);
+      }
+      if(state==='over'){
+        ctx.fillStyle='rgba(8,10,24,.62)';ctx.fillRect(0,0,W,H);
+        ctx.textAlign='center';ctx.fillStyle='#fff';ctx.font='900 '+clamp(W*.075,44,72)+'px system-ui';ctx.fillText('RUN OVER',W/2,H*.34);
+        ctx.font='700 16px system-ui';ctx.fillStyle='#bfc3df';ctx.fillText('Distance  '+Math.floor(score)+'m',W/2,H*.34+42);
+        ctx.fillStyle='#ff637e';roundedRect(W/2-100,H*.48,200,58,29);ctx.fillStyle='#fff';ctx.font='900 16px system-ui';ctx.fillText('RUN AGAIN',W/2,H*.48+36);
+      }
+      ctx.textAlign='left';
+      if(flash>0){ctx.fillStyle=`rgba(255,110,140,${flash*.35})`;ctx.fillRect(-30,-30,W+60,H+60);}
+      ctx.restore();
+    }
+
+    initWorld();
+    requestAnimationFrame(update);
+  </script>
+</body>
+</html>
